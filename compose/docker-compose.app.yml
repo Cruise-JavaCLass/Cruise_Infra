@@ -1,0 +1,204 @@
+# ==============================================================================
+# Cruise Management System - Backend Microservices Stack
+# Run together with compose/docker-compose.base.yml:
+#   docker compose --env-file .env -f compose/docker-compose.base.yml -f compose/docker-compose.app.yml up -d --build
+# Or via helper scripts:
+#   .\manage.ps1 up-backend   (Windows PowerShell)
+#   make up-backend           (Linux/macOS)
+# ==============================================================================
+
+services:
+  cruise-auth-service:
+    build:
+      context: ${CRUISE_API_PATH:-../../Cruise-api}
+      dockerfile: ../Cruise_Infra/compose/Dockerfile.api
+      args:
+        SERVICE_MODULE: cruise-auth-service
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-auth-service
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgres}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-cruise_db}
+      DB_USERNAME: ${POSTGRES_USER:-cruise_admin}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      JWT_EXPIRATION_MILLIS: ${JWT_EXPIRATION_MS:-86400000}
+      CRUISE_ACTIVITY_BASE_URL: http://cruise-activity-service:8083
+    ports:
+      - "${API_AUTH_PORT:-8081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8081 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - cruise-network
+
+  cruise-itinerary-service:
+    build:
+      context: ${CRUISE_API_PATH:-../../Cruise-api}
+      dockerfile: ../Cruise_Infra/compose/Dockerfile.api
+      args:
+        SERVICE_MODULE: cruise-itinerary-service
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-itinerary-service
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgres}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-cruise_db}
+      DB_USERNAME: ${POSTGRES_USER:-cruise_admin}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      CRUISE_AUTH_BASE_URL: http://cruise-auth-service:8081
+    ports:
+      - "${API_ITINERARY_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cruise-auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8082 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - cruise-network
+
+  cruise-activity-service:
+    build:
+      context: ${CRUISE_API_PATH:-../../Cruise-api}
+      dockerfile: ../Cruise_Infra/compose/Dockerfile.api
+      args:
+        SERVICE_MODULE: cruise-activity-service
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-activity-service
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgres}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-cruise_db}
+      DB_USERNAME: ${POSTGRES_USER:-cruise_admin}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      CRUISE_QR_SECRET: ${CRUISE_QR_SECRET:?CRUISE_QR_SECRET must be set}
+      CRUISE_AUTH_BASE_URL: http://cruise-auth-service:8081
+    ports:
+      - "${API_ACTIVITY_PORT:-8083}:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cruise-auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8083 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - cruise-network
+
+  cruise-pos-service:
+    build:
+      context: ${CRUISE_API_PATH:-../../Cruise-api}
+      dockerfile: ../Cruise_Infra/compose/Dockerfile.api
+      args:
+        SERVICE_MODULE: cruise-pos-service
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-pos-service
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgres}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-cruise_db}
+      DB_USERNAME: ${POSTGRES_USER:-cruise_admin}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      CRUISE_AUTH_BASE_URL: http://cruise-auth-service:8081
+      POS_SECURITY_ENABLED: ${POS_SECURITY_ENABLED:-true}
+      BANK_WEBHOOK_SECRET: ${BANK_WEBHOOK_SECRET:?BANK_WEBHOOK_SECRET must be set}
+    ports:
+      - "${API_POS_PORT:-8084}:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cruise-auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8084 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - cruise-network
+
+  cruise-gateway:
+    build:
+      context: ${CRUISE_API_PATH:-../../Cruise-api}
+      dockerfile: ../Cruise_Infra/compose/Dockerfile.api
+      args:
+        SERVICE_MODULE: cruise-gateway
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-gateway
+    restart: unless-stopped
+    environment:
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost,http://localhost:3000,http://localhost:3001,http://localhost:8080}
+    ports:
+      - "${API_GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      cruise-auth-service:
+        condition: service_healthy
+      cruise-itinerary-service:
+        condition: service_healthy
+      cruise-activity-service:
+        condition: service_healthy
+      cruise-pos-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - cruise-network
+
+  cruise-seed:
+    image: postgres:18-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-cruise-fleet}-seed
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cruise_db}
+      POSTGRES_USER: ${POSTGRES_USER:-cruise_admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?SEED_ADMIN_PASSWORD must be set}
+    volumes:
+      - ../db/seed:/seed:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - >
+        psql -h postgres -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+        -v ON_ERROR_STOP=1
+        -v seed_admin_password="$$SEED_ADMIN_PASSWORD"
+        -f /seed/01-seed-demo.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cruise-auth-service:
+        condition: service_healthy
+      cruise-activity-service:
+        condition: service_healthy
+    networks:
+      - cruise-network

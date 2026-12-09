@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+# ==============================================================================
+# Shared Multi-Stage Dockerfile for Cruise-api Spring Boot Microservices
+# Build context must point to the Cruise-api repository root.
+# ==============================================================================
+
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+WORKDIR /build
+
+# Copy root and module POMs first to cache Maven dependencies
+COPY pom.xml ./
+COPY cruise-common/pom.xml cruise-common/
+COPY cruise-gateway/pom.xml cruise-gateway/
+COPY cruise-auth-service/pom.xml cruise-auth-service/
+COPY cruise-itinerary-service/pom.xml cruise-itinerary-service/
+COPY cruise-activity-service/pom.xml cruise-activity-service/
+COPY cruise-pos-service/pom.xml cruise-pos-service/
+
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -q dependency:go-offline
+
+# Copy full source and package all modules once (shared BuildKit layer)
+COPY cruise-common cruise-common
+COPY cruise-gateway cruise-gateway
+COPY cruise-auth-service cruise-auth-service
+COPY cruise-itinerary-service cruise-itinerary-service
+COPY cruise-activity-service cruise-activity-service
+COPY cruise-pos-service cruise-pos-service
+
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -DskipTests package
+
+# Runtime stage
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+
+ARG SERVICE_MODULE
+RUN test -n "$SERVICE_MODULE" || (echo "SERVICE_MODULE build-arg is required" && exit 1)
+
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+COPY --from=builder /build/${SERVICE_MODULE}/target/${SERVICE_MODULE}-0.0.1-SNAPSHOT.jar /app/app.jar
+RUN chown appuser:appgroup /app/app.jar
+
+USER appuser
+
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
