@@ -1,0 +1,125 @@
+name: Build & Publish Docker Images
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Custom image tag (in addition to sha)'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-images:
+    name: Build & Push (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      ORG_READ_TOKEN: ${{ secrets.ORG_READ_TOKEN }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: cruise-gateway
+            context: Cruise-api
+            dockerfile: Cruise_Infra/compose/Dockerfile.api
+            module: cruise-gateway
+          - service: cruise-auth-service
+            context: Cruise-api
+            dockerfile: Cruise_Infra/compose/Dockerfile.api
+            module: cruise-auth-service
+          - service: cruise-itinerary-service
+            context: Cruise-api
+            dockerfile: Cruise_Infra/compose/Dockerfile.api
+            module: cruise-itinerary-service
+          - service: cruise-activity-service
+            context: Cruise-api
+            dockerfile: Cruise_Infra/compose/Dockerfile.api
+            module: cruise-activity-service
+          - service: cruise-pos-service
+            context: Cruise-api
+            dockerfile: Cruise_Infra/compose/Dockerfile.api
+            module: cruise-pos-service
+          - service: cruise-web
+            context: Cruise-web
+            dockerfile: Cruise_Infra/compose/Dockerfile.web
+            module: ''
+
+    steps:
+      - name: Checkout Cruise_Infra
+        uses: actions/checkout@v4
+        with:
+          path: Cruise_Infra
+
+      - name: Checkout Cruise-api
+        if: matrix.context == 'Cruise-api'
+        uses: actions/checkout@v4
+        with:
+          repository: Cruise-JavaCLass/Cruise-api
+          token: ${{ env.ORG_READ_TOKEN != '' && env.ORG_READ_TOKEN || github.token }}
+          path: Cruise-api
+
+      - name: Checkout Cruise-web
+        if: matrix.context == 'Cruise-web'
+        uses: actions/checkout@v4
+        with:
+          repository: Cruise-JavaCLass/Cruise-web
+          token: ${{ env.ORG_READ_TOKEN != '' && env.ORG_READ_TOKEN || github.token }}
+          path: Cruise-web
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (optional)
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        shell: bash
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TAG_INPUT="${{ github.event.inputs.image_tag }}"
+          PRIMARY_TAG="${TAG_INPUT:-latest}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          TAGS="ghcr.io/${OWNER_LOWER}/${{ matrix.service }}:${PRIMARY_TAG}"
+          TAGS="${TAGS},ghcr.io/${OWNER_LOWER}/${{ matrix.service }}:sha-${SHORT_SHA}"
+
+          if [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
+            DH_USER_LOWER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
+            TAGS="${TAGS},docker.io/${DH_USER_LOWER}/${{ matrix.service }}:${PRIMARY_TAG}"
+            TAGS="${TAGS},docker.io/${DH_USER_LOWER}/${{ matrix.service }}:sha-${SHORT_SHA}"
+          fi
+
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          dockerfile: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            SERVICE_MODULE=${{ matrix.module }}
+            VITE_API_BASE_URL=/api
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
